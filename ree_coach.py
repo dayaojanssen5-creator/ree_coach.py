@@ -25,14 +25,20 @@ class EECoachResponse(BaseModel):
         description="2-4 short, clear steps on how to approach the problem"
     )
     formulas: list[str] = Field(
-        description="One formula or substitution per item, with clear spacing and explicit * multiplication signs"
+        description=(
+            "List of clean LaTeX math expressions (one per item, NO surrounding $ or $$ delimiters), "
+            "using LaTeX like \\frac{...}{...}, \\sqrt{...}, subscripts like P_T or \\mu_0, and \\times for multiplication"
+        )
     )
     calculator_tip: str = Field(
         description="Calculator keystroke/memory/mode tip and rounding warning"
     )
     trap_watch: str = Field(description="Common REE exam traps to avoid")
     answer_summary: str = Field(
-        description="Clean, easy-to-read step-by-step summary and final answer with units"
+        description=(
+            "Clean step-by-step worked summary in Markdown. Use $...$ for inline math and $$...$$ on its own lines "
+            "for key equations and final numerical answers with units."
+        )
     )
 
 
@@ -129,20 +135,29 @@ def learn_problem(
     return entry
 
 
+def strip_dollar_wrappers(expr: str) -> str:
+    expr = expr.strip()
+    if expr.startswith("$$") and expr.endswith("$$") and len(expr) > 4:
+        return expr[2:-2].strip()
+    if expr.startswith("$") and expr.endswith("$") and len(expr) > 2:
+        return expr[1:-1].strip()
+    return expr
+
+
 def solve_and_learn_with_ai(
     question_text: str | None = None, pil_image: Image.Image | None = None
 ) -> EECoachResponse:
     client = get_gemini_client()
     prompt = (
         "You are a Philippine REE Board Exam Coach specializing in Mathematics, ESAS, "
-        "and Electrical Engineering Professional Subjects. Analyze the given problem. "
-        "Formatting rules for readability:\n"
-        "- Keep 'approach_steps' short, clear actions (1 step per item).\n"
-        "- Put EVERY single formula or substitution on its OWN separate item in 'formulas' "
-        "(one formula per line, never mash multiple equations together on one line).\n"
-        "- Always write explicit operators and spaces around symbols (for example: "
-        "R = l / (mu_0 * mu_r * A), using * for multiplication and ^ for exponents).\n"
-        "- Keep 'answer_summary' clean, well-spaced, and easy to read with units clearly shown."
+        "and Electrical Engineering Professional Subjects. Analyze the given problem clearly.\n"
+        "Formatting rules:\n"
+        "- Keep 'approach_steps' short and clear (1 step per item).\n"
+        "- In 'formulas', put ONE formula or substitution per item using valid LaTeX syntax "
+        "(do NOT include $ or $$ signs inside 'formulas'). Example: "
+        "\\mathcal{R} = \\frac{l}{\\mu_0 \\mu_r A} or k = \\frac{M}{\\sqrt{L_1 L_2}}.\n"
+        "- In 'answer_summary', write a clear step-by-step solution using LaTeX ($...$ inline and "
+        "$$...$$ for display lines) with proper units and final values."
     )
 
     contents = []
@@ -176,17 +191,17 @@ def seed_default_memory() -> None:
         subject="EE Professional Subjects",
         topic="Magnetically Coupled Coils",
         approach_steps=[
-            "Identify M (mutual inductance) and L1, L2 (self-inductances) in henrys (H).",
-            "Multiply L1 * L2 first, then take the square root for the denominator.",
-            "Divide M / sqrt(L1 * L2) and verify that 0 <= k <= 1.",
+            "Identify mutual inductance $M$ and self-inductances $L_1$ and $L_2$ in henrys ($\\text{H}$).",
+            "Multiply $L_1$ and $L_2$ first, then take the square root for the denominator.",
+            "Divide $M$ by $\\sqrt{L_1 L_2}$ and check that $0 \\le k \\le 1$.",
         ],
         formulas=[
-            "k = M / sqrt(L1 * L2)",
-            "k = 1 / sqrt(1.2 * 2)",
+            "k = \\frac{M}{\\sqrt{L_1 L_2}}",
+            "k = \\frac{1}{\\sqrt{1.2 \\times 2}}",
         ],
-        calculator_tip="Enter '1 / sqrt(1.2 * 2)' in one chain; never round sqrt(...) before dividing.",
-        trap_watch="Do not flip the ratio to sqrt(L1 * L2) / M (gives k > 1, invalid for passive coils).",
-        answer_summary="L1 * L2 = 2.4 -> k = 1 / sqrt(2.4) ≈ 0.6455 (closest choice: 0.645).",
+        calculator_tip="Enter 1 / sqrt(1.2 * 2) in one chain without rounding intermediate square roots.",
+        trap_watch="Do not invert the fraction to sqrt(L1 * L2) / M (gives k > 1 for passive coils).",
+        answer_summary="$$k = \\frac{1}{\\sqrt{1.2 \\times 2}} = \\frac{1}{\\sqrt{2.4}} \\approx 0.6455$$",
     )
 
 
@@ -206,9 +221,14 @@ def render_guidance(
     for i, step in enumerate(approach_steps, start=1):
         st.markdown(f"**Step {i}:** {step}")
 
-    st.markdown("### 2. Formula(s) Needed (One Per Line)")
+    st.markdown("### 2. Formula(s) Needed")
     for fm in formulas:
-        st.code(fm.strip(), language="text")
+        cleaned = strip_dollar_wrappers(fm)
+        if cleaned:
+            try:
+                st.latex(cleaned)
+            except Exception:
+                st.code(cleaned, language="text")
 
     col1, col2 = st.columns(2)
     with col1:
@@ -219,10 +239,10 @@ def render_guidance(
         st.warning(trap_watch or "N/A")
 
     if reveal_answer:
-        st.markdown("### 5. Reference Solution / Answer")
-        st.success(answer_summary or "N/A")
+        st.markdown("### 5. Step-by-Step Solution / Answer")
+        st.markdown(answer_summary or "N/A")
     else:
-        st.caption("Toggle **Show Answer** on whenever you want to check your final result.")
+        st.caption("Toggle **Show Answer** on whenever you want to check the full worked solution.")
 
 
 st.set_page_config(page_title="REE Board Exam Coach", page_icon="⚡", layout="wide")
@@ -354,10 +374,15 @@ elif mode == "Learned Memory Bank":
     for idx, rec in enumerate(records, start=1):
         with st.expander(f"{idx}. [{rec.get('subject')}] {rec.get('topic')} — {rec.get('question')}"):
             for s_i, s in enumerate(rec.get("approach_steps", []), start=1):
-                st.write(f"- **Step {s_i}:** {s}")
-            st.write("**Formulas:**")
+                st.markdown(f"- **Step {s_i}:** {s}")
+            st.markdown("**Formulas:**")
             for fm in rec.get("formulas", []):
-                st.code(fm.strip(), language="text")
+                cleaned = strip_dollar_wrappers(fm)
+                try:
+                    st.latex(cleaned)
+                except Exception:
+                    st.code(cleaned, language="text")
             st.write("**Calculator Tip:**", rec.get("calculator_tip", ""))
             st.write("**Trap Watch:**", rec.get("trap_watch", ""))
-            st.write("**Answer:**", rec.get("answer_summary", ""))
+            st.markdown("**Answer:**")
+            st.markdown(rec.get("answer_summary", ""))
