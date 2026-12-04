@@ -13,7 +13,6 @@ import streamlit as st
 MEMORY_FILE = "ee_memory.json"
 
 
-# --- Structured Output Schema ---
 class EECoachResponse(BaseModel):
     extracted_question: str = Field(
         description="Cleanly transcribed problem statement"
@@ -37,7 +36,6 @@ class EECoachResponse(BaseModel):
     )
 
 
-# --- API Key Helper (Works with Streamlit Cloud Secrets & Local Env) ---
 def get_gemini_client() -> genai.Client:
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
@@ -53,7 +51,6 @@ def get_gemini_client() -> genai.Client:
     return genai.Client(api_key=api_key)
 
 
-# --- Memory & Pattern Learning Engine ---
 def normalize_question(text: str) -> str:
     text = text.lower().strip()
     text = re.sub(r"\b\d+(?:\.\d+)?\b", "<num>", text)
@@ -132,7 +129,6 @@ def learn_problem(
     return entry
 
 
-# --- AI Solver & Learner (Text or Image) ---
 def solve_and_learn_with_ai(
     question_text: str | None = None, pil_image: Image.Image | None = None
 ) -> EECoachResponse:
@@ -174,3 +170,194 @@ def seed_default_memory() -> None:
 
     learn_problem(
         question=(
+            "What is the coefficient of coupling of two coils whose mutual inductance is 1 H "
+            "and whose self-inductance are 1.2 and 2 H?"
+        ),
+        subject="EE Professional Subjects",
+        topic="Magnetically Coupled Coils",
+        approach_steps=[
+            "Identify M (mutual inductance) and L1, L2 (self-inductances) in henrys (H).",
+            "Multiply L1 * L2 first, then take the square root for the denominator.",
+            "Divide M / sqrt(L1 * L2) and verify that 0 <= k <= 1.",
+        ],
+        formulas=[
+            "k = M / sqrt(L1 * L2)",
+            "k = 1 / sqrt(1.2 * 2)",
+        ],
+        calculator_tip="Enter '1 / sqrt(1.2 * 2)' in one chain; never round sqrt(...) before dividing.",
+        trap_watch="Do not flip the ratio to sqrt(L1 * L2) / M (gives k > 1, invalid for passive coils).",
+        answer_summary="L1 * L2 = 2.4 -> k = 1 / sqrt(2.4) ≈ 0.6455 (closest choice: 0.645).",
+    )
+
+
+def render_guidance(
+    subject: str,
+    topic: str,
+    approach_steps: list[str],
+    formulas: list[str],
+    calculator_tip: str,
+    trap_watch: str,
+    answer_summary: str,
+    reveal_answer: bool,
+) -> None:
+    st.markdown(f"**Subject & Topic:** `{subject}` — *{topic}*")
+
+    st.markdown("### 1. How to Approach This Problem")
+    for i, step in enumerate(approach_steps, start=1):
+        st.markdown(f"**Step {i}:** {step}")
+
+    st.markdown("### 2. Formula(s) Needed (One Per Line)")
+    for fm in formulas:
+        st.code(fm.strip(), language="text")
+
+    col1, col2 = st.columns(2)
+    with col1:
+        st.markdown("### 3. Calculator Technique")
+        st.info(calculator_tip or "N/A")
+    with col2:
+        st.markdown("### 4. Board Exam Trap Watch")
+        st.warning(trap_watch or "N/A")
+
+    if reveal_answer:
+        st.markdown("### 5. Reference Solution / Answer")
+        st.success(answer_summary or "N/A")
+    else:
+        st.caption("Toggle **Show Answer** on whenever you want to check your final result.")
+
+
+st.set_page_config(page_title="REE Board Exam Coach", page_icon="⚡", layout="wide")
+seed_default_memory()
+
+st.title("⚡ REE Board Exam Coach")
+st.caption("Mathematics • ESAS • EE Professional Subjects — Auto-Solves, Gives Formulas & Learns Every Question")
+
+mode = st.sidebar.radio(
+    "Navigation",
+    ["Ask / Type Question", "Camera Scan / Photo", "Learned Memory Bank"],
+)
+
+st.sidebar.divider()
+mem_records = load_memory(MEMORY_FILE)
+st.sidebar.write(f"Learned patterns: **{len(mem_records)}**")
+st.sidebar.download_button(
+    label="Download Memory Backup (.json)",
+    data=json.dumps(mem_records, indent=2, ensure_ascii=False),
+    file_name="ee_memory.json",
+    mime="application/json",
+)
+
+if mode == "Ask / Type Question":
+    st.subheader("Type or Paste Any Question")
+    question = st.text_area(
+        "Enter a Math, ESAS, or EE problem:",
+        height=120,
+        placeholder="Paste any board exam question here...",
+    )
+    reveal_answer = st.toggle("Show Answer", value=False)
+
+    if st.button("Get Approach & Formulas", type="primary"):
+        if not question.strip():
+            st.warning("Please enter a problem first.")
+        else:
+            records = load_memory(MEMORY_FILE)
+            match, score = find_similar_question(question, records)
+
+            if match:
+                st.success(f"Instant Recall from Memory ({score:.0%} match)!")
+                st.caption(f"Matched learned pattern: {match['question']}")
+                render_guidance(
+                    subject=match.get("subject", "EE Professional Subjects"),
+                    topic=match.get("topic", "General"),
+                    approach_steps=match.get("approach_steps", []),
+                    formulas=match.get("formulas", []),
+                    calculator_tip=match.get("calculator_tip", ""),
+                    trap_watch=match.get("trap_watch", ""),
+                    answer_summary=match.get("answer_summary", ""),
+                    reveal_answer=reveal_answer,
+                )
+            else:
+                try:
+                    with st.spinner("New question! Analyzing formulas, approach, and saving to memory..."):
+                        result = solve_and_learn_with_ai(question_text=question)
+                        learn_problem(
+                            question=question,
+                            subject=result.subject,
+                            topic=result.topic,
+                            approach_steps=result.approach_steps,
+                            formulas=result.formulas,
+                            calculator_tip=result.calculator_tip,
+                            trap_watch=result.trap_watch,
+                            answer_summary=result.answer_summary,
+                            filepath=MEMORY_FILE,
+                        )
+                    st.success("Solved & Learned! Saved to memory for future similar questions.")
+                    render_guidance(
+                        subject=result.subject,
+                        topic=result.topic,
+                        approach_steps=result.approach_steps,
+                        formulas=result.formulas,
+                        calculator_tip=result.calculator_tip,
+                        trap_watch=result.trap_watch,
+                        answer_summary=result.answer_summary,
+                        reveal_answer=reveal_answer,
+                    )
+                except Exception as exc:
+                    st.error(str(exc))
+
+elif mode == "Camera Scan / Photo":
+    st.subheader("Scan a Problem with Your Phone Camera")
+    reveal_answer = st.toggle("Show Answer", value=False)
+
+    cam_photo = st.camera_input("Take a photo of the question")
+    uploaded_photo = st.file_uploader(
+        "Or upload a photo / screenshot", type=["png", "jpg", "jpeg", "webp"]
+    )
+
+    active_bytes = cam_photo.getvalue() if cam_photo else (uploaded_photo.getvalue() if uploaded_photo else None)
+
+    if active_bytes is not None:
+        pil_img = Image.open(io.BytesIO(active_bytes))
+        if st.button("Scan, Solve & Learn", type="primary"):
+            try:
+                with st.spinner("Reading image and learning problem..."):
+                    result = solve_and_learn_with_ai(pil_image=pil_img)
+                    learn_problem(
+                        question=result.extracted_question,
+                        subject=result.subject,
+                        topic=result.topic,
+                        approach_steps=result.approach_steps,
+                        formulas=result.formulas,
+                        calculator_tip=result.calculator_tip,
+                        trap_watch=result.trap_watch,
+                        answer_summary=result.answer_summary,
+                        filepath=MEMORY_FILE,
+                    )
+                st.markdown("### Transcribed Problem")
+                st.write(result.extracted_question)
+                st.success("Learned and saved to memory!")
+                render_guidance(
+                    subject=result.subject,
+                    topic=result.topic,
+                    approach_steps=result.approach_steps,
+                    formulas=result.formulas,
+                    calculator_tip=result.calculator_tip,
+                    trap_watch=result.trap_watch,
+                    answer_summary=result.answer_summary,
+                    reveal_answer=reveal_answer,
+                )
+            except Exception as exc:
+                st.error(str(exc))
+
+elif mode == "Learned Memory Bank":
+    st.subheader("All Learned Questions & Formulas")
+    records = load_memory(MEMORY_FILE)
+    for idx, rec in enumerate(records, start=1):
+        with st.expander(f"{idx}. [{rec.get('subject')}] {rec.get('topic')} — {rec.get('question')}"):
+            for s_i, s in enumerate(rec.get("approach_steps", []), start=1):
+                st.write(f"- **Step {s_i}:** {s}")
+            st.write("**Formulas:**")
+            for fm in rec.get("formulas", []):
+                st.code(fm.strip(), language="text")
+            st.write("**Calculator Tip:**", rec.get("calculator_tip", ""))
+            st.write("**Trap Watch:**", rec.get("trap_watch", ""))
+            st.write("**Answer:**", rec.get("answer_summary", ""))
