@@ -23,15 +23,17 @@ class EECoachResponse(BaseModel):
     )
     topic: str = Field(description="Specific sub-topic")
     approach_steps: list[str] = Field(
-        description="2-4 clear steps on how to approach and solve the problem"
+        description="2-4 short, clear steps on how to approach the problem"
     )
-    formulas: list[str] = Field(description="Exact formulas needed")
+    formulas: list[str] = Field(
+        description="One formula or substitution per item, with clear spacing and explicit * multiplication signs"
+    )
     calculator_tip: str = Field(
         description="Calculator keystroke/memory/mode tip and rounding warning"
     )
     trap_watch: str = Field(description="Common REE exam traps to avoid")
     answer_summary: str = Field(
-        description="Worked summary and final numerical/symbolic answer"
+        description="Clean, easy-to-read step-by-step summary and final answer with units"
     )
 
 
@@ -138,9 +140,13 @@ def solve_and_learn_with_ai(
     prompt = (
         "You are a Philippine REE Board Exam Coach specializing in Mathematics, ESAS, "
         "and Electrical Engineering Professional Subjects. Analyze the given problem. "
-        "Provide clear step-by-step instructions on how to approach the solution, "
-        "the exact formulas needed, scientific calculator techniques, common board exam traps, "
-        "and the worked answer summary."
+        "Formatting rules for readability:\n"
+        "- Keep 'approach_steps' short, clear actions (1 step per item).\n"
+        "- Put EVERY single formula or substitution on its OWN separate item in 'formulas' "
+        "(one formula per line, never mash multiple equations together on one line).\n"
+        "- Always write explicit operators and spaces around symbols (for example: "
+        "R = l / (mu_0 * mu_r * A), using * for multiplication and ^ for exponents).\n"
+        "- Keep 'answer_summary' clean, well-spaced, and easy to read with units clearly shown."
     )
 
     contents = []
@@ -168,191 +174,3 @@ def seed_default_memory() -> None:
 
     learn_problem(
         question=(
-            "What is the coefficient of coupling of two coils whose mutual inductance is 1 H "
-            "and whose self-inductance are 1.2 and 2 H?"
-        ),
-        subject="EE Professional Subjects",
-        topic="Magnetically Coupled Coils",
-        approach_steps=[
-            "Identify M (mutual inductance) and L1, L2 (self-inductances), ensuring all are in henrys (H).",
-            "Multiply L1 and L2 first, then take the square root to get the denominator.",
-            "Divide M by sqrt(L1 * L2) and verify that your result is between 0 and 1.",
-        ],
-        formulas=["k = M / sqrt(L1 * L2)"],
-        calculator_tip="Enter 'M / sqrt(L1 * L2)' in one chain; never round sqrt(...) before dividing.",
-        trap_watch="Do not flip the ratio to sqrt(L1*L2)/M (gives k > 1, which is invalid for passive coils).",
-        answer_summary="M=1 H, L1=1.2 H, L2=2 H -> k = 1 / sqrt(2.4) ≈ 0.6455 (closest choice: 0.645).",
-    )
-
-
-def render_guidance(
-    subject: str,
-    topic: str,
-    approach_steps: list[str],
-    formulas: list[str],
-    calculator_tip: str,
-    trap_watch: str,
-    answer_summary: str,
-    reveal_answer: bool,
-) -> None:
-    st.markdown(f"**Subject & Topic:** `{subject}` — *{topic}*")
-
-    st.markdown("### 1. How to Approach This Problem")
-    for i, step in enumerate(approach_steps, start=1):
-        st.write(f"**Step {i}:** {step}")
-
-    st.markdown("### 2. Formula(s) Needed")
-    for fm in formulas:
-        st.code(fm, language="text")
-
-    col1, col2 = st.columns(2)
-    with col1:
-        st.markdown("### 3. Calculator Technique")
-        st.info(calculator_tip or "N/A")
-    with col2:
-        st.markdown("### 4. Board Exam Trap Watch")
-        st.warning(trap_watch or "N/A")
-
-    if reveal_answer:
-        st.markdown("### 5. Reference Solution / Answer")
-        st.success(answer_summary or "N/A")
-    else:
-        st.caption("Toggle **Show Answer** on whenever you want to check your final result.")
-
-
-# --- Streamlit App UI ---
-st.set_page_config(page_title="REE Board Exam Coach", page_icon="⚡", layout="wide")
-seed_default_memory()
-
-st.title("⚡ REE Board Exam Coach")
-st.caption("Mathematics • ESAS • EE Professional Subjects — Auto-Solves, Gives Formulas & Learns Every Question")
-
-mode = st.sidebar.radio(
-    "Navigation",
-    ["Ask / Type Question", "Camera Scan / Photo", "Learned Memory Bank"],
-)
-
-# Backup button in sidebar so cloud restarts never lose your learned memory
-st.sidebar.divider()
-mem_records = load_memory(MEMORY_FILE)
-st.sidebar.write(f"Learned patterns: **{len(mem_records)}**")
-st.sidebar.download_button(
-    label="Download Memory Backup (.json)",
-    data=json.dumps(mem_records, indent=2, ensure_ascii=False),
-    file_name="ee_memory.json",
-    mime="application/json",
-)
-
-if mode == "Ask / Type Question":
-    st.subheader("Type or Paste Any Question")
-    question = st.text_area(
-        "Enter a Math, ESAS, or EE problem:",
-        height=120,
-        placeholder="Paste any board exam question here...",
-    )
-    reveal_answer = st.toggle("Show Answer", value=False)
-
-    if st.button("Get Approach & Formulas", type="primary"):
-        if not question.strip():
-            st.warning("Please enter a problem first.")
-        else:
-            records = load_memory(MEMORY_FILE)
-            match, score = find_similar_question(question, records)
-
-            if match:
-                st.success(f"Instant Recall from Memory ({score:.0%} match)!")
-                st.caption(f"Matched learned pattern: {match['question']}")
-                render_guidance(
-                    subject=match.get("subject", "EE Professional Subjects"),
-                    topic=match.get("topic", "General"),
-                    approach_steps=match.get("approach_steps", []),
-                    formulas=match.get("formulas", []),
-                    calculator_tip=match.get("calculator_tip", ""),
-                    trap_watch=match.get("trap_watch", ""),
-                    answer_summary=match.get("answer_summary", ""),
-                    reveal_answer=reveal_answer,
-                )
-            else:
-                try:
-                    with st.spinner("New question! Analyzing formulas, approach, and saving to memory..."):
-                        result = solve_and_learn_with_ai(question_text=question)
-                        learn_problem(
-                            question=question,
-                            subject=result.subject,
-                            topic=result.topic,
-                            approach_steps=result.approach_steps,
-                            formulas=result.formulas,
-                            calculator_tip=result.calculator_tip,
-                            trap_watch=result.trap_watch,
-                            answer_summary=result.answer_summary,
-                            filepath=MEMORY_FILE,
-                        )
-                    st.success("Solved & Learned! Saved to memory for future similar questions.")
-                    render_guidance(
-                        subject=result.subject,
-                        topic=result.topic,
-                        approach_steps=result.approach_steps,
-                        formulas=result.formulas,
-                        calculator_tip=result.calculator_tip,
-                        trap_watch=result.trap_watch,
-                        answer_summary=result.answer_summary,
-                        reveal_answer=reveal_answer,
-                    )
-                except Exception as exc:
-                    st.error(str(exc))
-
-elif mode == "Camera Scan / Photo":
-    st.subheader("Scan a Problem with Your Phone Camera")
-    reveal_answer = st.toggle("Show Answer", value=False)
-
-    cam_photo = st.camera_input("Take a photo of the question")
-    uploaded_photo = st.file_uploader(
-        "Or upload a photo / screenshot", type=["png", "jpg", "jpeg", "webp"]
-    )
-
-    active_bytes = cam_photo.getvalue() if cam_photo else (uploaded_photo.getvalue() if uploaded_photo else None)
-
-    if active_bytes is not None:
-        pil_img = Image.open(io.BytesIO(active_bytes))
-        if st.button("Scan, Solve & Learn", type="primary"):
-            try:
-                with st.spinner("Reading image and learning problem..."):
-                    result = solve_and_learn_with_ai(pil_image=pil_img)
-                    learn_problem(
-                        question=result.extracted_question,
-                        subject=result.subject,
-                        topic=result.topic,
-                        approach_steps=result.approach_steps,
-                        formulas=result.formulas,
-                        calculator_tip=result.calculator_tip,
-                        trap_watch=result.trap_watch,
-                        answer_summary=result.answer_summary,
-                        filepath=MEMORY_FILE,
-                    )
-                st.markdown("### Transcribed Problem")
-                st.write(result.extracted_question)
-                st.success("Learned and saved to memory!")
-                render_guidance(
-                    subject=result.subject,
-                    topic=result.topic,
-                    approach_steps=result.approach_steps,
-                    formulas=result.formulas,
-                    calculator_tip=result.calculator_tip,
-                    trap_watch=result.trap_watch,
-                    answer_summary=result.answer_summary,
-                    reveal_answer=reveal_answer,
-                )
-            except Exception as exc:
-                st.error(str(exc))
-
-elif mode == "Learned Memory Bank":
-    st.subheader("All Learned Questions & Formulas")
-    records = load_memory(MEMORY_FILE)
-    for idx, rec in enumerate(records, start=1):
-        with st.expander(f"{idx}. [{rec.get('subject')}] {rec.get('topic')} — {rec.get('question')}"):
-            for s_i, s in enumerate(rec.get("approach_steps", []), start=1):
-                st.write(f"- **Step {s_i}:** {s}")
-            st.write("**Formulas:**", ", ".join(rec.get("formulas", [])))
-            st.write("**Calculator Tip:**", rec.get("calculator_tip", ""))
-            st.write("**Trap Watch:**", rec.get("trap_watch", ""))
-            st.write("**Answer:**", rec.get("answer_summary", ""))
