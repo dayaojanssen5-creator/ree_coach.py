@@ -26,14 +26,21 @@ class EECoachResponse(BaseModel):
     )
     formulas: list[str] = Field(
         description=(
-            "List of clean LaTeX math expressions (one per item, NO surrounding $ or $$ delimiters), "
+            "List of clean LaTeX math expressions (one per item, NO surrounding $or$$ delimiters), "
             "using LaTeX like \\frac{...}{...}, \\sqrt{...}, subscripts like P_T or \\mu_0, and \\times for multiplication"
         )
     )
     calculator_tip: str = Field(
-        description="Calculator keystroke/memory/mode tip and rounding warning"
+        description=(
+            "Short calculator keystroke/memory/mode tip using $...$ for math expressions "
+            "(for example: $4\\pi \\times 10^{-7}$), plus rounding warning"
+        )
     )
-    trap_watch: str = Field(description="Common REE exam traps to avoid")
+    trap_watch: str = Field(
+        description=(
+            "Common REE exam traps to avoid, using $...$ for any math expressions or powers"
+        )
+    )
     answer_summary: str = Field(
         description=(
             "Clean step-by-step worked summary in Markdown. Use $...$ for inline math and $$...$$ on its own lines "
@@ -139,9 +146,21 @@ def strip_dollar_wrappers(expr: str) -> str:
     expr = expr.strip()
     if expr.startswith("$$") and expr.endswith("$$") and len(expr) > 4:
         return expr[2:-2].strip()
-    if expr.startswith("$") and expr.endswith("$") and len(expr) > 2:
+    if expr.startswith("\$") and expr.endswith("\$") and len(expr) > 2:
         return expr[1:-1].strip()
     return expr
+
+
+def clean_math_text(text: str) -> str:
+    if not text:
+        return text
+    # Convert unformatted pi / 10^-n patterns outside $...$ into clean inline LaTeX
+    text = re.sub(r"(\d)\s*pi\b", r"$\1 \\times \\pi$", text, flags=re.IGNORECASE)
+    text = re.sub(r"\bpi\s*(\d)", r"$\\pi \\times \1$", text, flags=re.IGNORECASE)
+    text = re.sub(r"(\d)\s*\*\s*10\^\{?(-?\d+)\}?", r"$\1 \\times 10^{\2}$", text)
+    text = re.sub(r"(\d)(10\^\{?-?\d+\}?)", r"$\1 \\times 10^{\2}$", text)
+    text = re.sub(r"10\^\{?(-?\d+)\}?", r"\$10^{\1}$", text) # Collapse accidental adjacent $$...$$ text = text.replace("$$", "$")
+    return text.strip()
 
 
 def solve_and_learn_with_ai(
@@ -154,8 +173,10 @@ def solve_and_learn_with_ai(
         "Formatting rules:\n"
         "- Keep 'approach_steps' short and clear (1 step per item).\n"
         "- In 'formulas', put ONE formula or substitution per item using valid LaTeX syntax "
-        "(do NOT include $ or $$ signs inside 'formulas'). Example: "
+        "(do NOT include $or$$ signs inside 'formulas'). Example: "
         "\\mathcal{R} = \\frac{l}{\\mu_0 \\mu_r A} or k = \\frac{M}{\\sqrt{L_1 L_2}}.\n"
+        "- In 'calculator_tip' and 'trap_watch', keep them short and clear, and wrap any "
+        "math expressions or powers in $...$ (for example: $4\\pi \\times 10^{-7}$ instead of 4pi10^-7).\n"
         "- In 'answer_summary', write a clear step-by-step solution using LaTeX ($...$ inline and "
         "$$...$$ for display lines) with proper units and final values."
     )
@@ -199,8 +220,8 @@ def seed_default_memory() -> None:
             "k = \\frac{M}{\\sqrt{L_1 L_2}}",
             "k = \\frac{1}{\\sqrt{1.2 \\times 2}}",
         ],
-        calculator_tip="Enter 1 / sqrt(1.2 * 2) in one chain without rounding intermediate square roots.",
-        trap_watch="Do not invert the fraction to sqrt(L1 * L2) / M (gives k > 1 for passive coils).",
+        calculator_tip="Enter $1 / \\sqrt{1.2 \\times 2}$ in one chain without rounding intermediate square roots.",
+        trap_watch="Do not invert the fraction to $\\sqrt{L_1 L_2} / M$ (gives $k > 1$ for passive coils).",
         answer_summary="$$k = \\frac{1}{\\sqrt{1.2 \\times 2}} = \\frac{1}{\\sqrt{2.4}} \\approx 0.6455$$",
     )
 
@@ -233,10 +254,10 @@ def render_guidance(
     col1, col2 = st.columns(2)
     with col1:
         st.markdown("### 3. Calculator Technique")
-        st.info(calculator_tip or "N/A")
+        st.info(clean_math_text(calculator_tip) or "N/A")
     with col2:
         st.markdown("### 4. Board Exam Trap Watch")
-        st.warning(trap_watch or "N/A")
+        st.warning(clean_math_text(trap_watch) or "N/A")
 
     if reveal_answer:
         st.markdown("### 5. Step-by-Step Solution / Answer")
@@ -265,6 +286,13 @@ st.sidebar.download_button(
     file_name="ee_memory.json",
     mime="application/json",
 )
+
+confirm_clear = st.sidebar.checkbox("Confirm clearing learned memory")
+if st.sidebar.button("Clear Old Memory", disabled=not confirm_clear):
+    save_memory([], MEMORY_FILE)
+    seed_default_memory()
+    st.sidebar.success("Old memory cleared and reset to starter example.")
+    st.rerun()
 
 if mode == "Ask / Type Question":
     st.subheader("Type or Paste Any Question")
@@ -314,75 +342,4 @@ if mode == "Ask / Type Question":
                     render_guidance(
                         subject=result.subject,
                         topic=result.topic,
-                        approach_steps=result.approach_steps,
-                        formulas=result.formulas,
-                        calculator_tip=result.calculator_tip,
-                        trap_watch=result.trap_watch,
-                        answer_summary=result.answer_summary,
-                        reveal_answer=reveal_answer,
-                    )
-                except Exception as exc:
-                    st.error(str(exc))
-
-elif mode == "Camera Scan / Photo":
-    st.subheader("Scan a Problem with Your Phone Camera")
-    reveal_answer = st.toggle("Show Answer", value=False)
-
-    cam_photo = st.camera_input("Take a photo of the question")
-    uploaded_photo = st.file_uploader(
-        "Or upload a photo / screenshot", type=["png", "jpg", "jpeg", "webp"]
-    )
-
-    active_bytes = cam_photo.getvalue() if cam_photo else (uploaded_photo.getvalue() if uploaded_photo else None)
-
-    if active_bytes is not None:
-        pil_img = Image.open(io.BytesIO(active_bytes))
-        if st.button("Scan, Solve & Learn", type="primary"):
-            try:
-                with st.spinner("Reading image and learning problem..."):
-                    result = solve_and_learn_with_ai(pil_image=pil_img)
-                    learn_problem(
-                        question=result.extracted_question,
-                        subject=result.subject,
-                        topic=result.topic,
-                        approach_steps=result.approach_steps,
-                        formulas=result.formulas,
-                        calculator_tip=result.calculator_tip,
-                        trap_watch=result.trap_watch,
-                        answer_summary=result.answer_summary,
-                        filepath=MEMORY_FILE,
-                    )
-                st.markdown("### Transcribed Problem")
-                st.write(result.extracted_question)
-                st.success("Learned and saved to memory!")
-                render_guidance(
-                    subject=result.subject,
-                    topic=result.topic,
-                    approach_steps=result.approach_steps,
-                    formulas=result.formulas,
-                    calculator_tip=result.calculator_tip,
-                    trap_watch=result.trap_watch,
-                    answer_summary=result.answer_summary,
-                    reveal_answer=reveal_answer,
-                )
-            except Exception as exc:
-                st.error(str(exc))
-
-elif mode == "Learned Memory Bank":
-    st.subheader("All Learned Questions & Formulas")
-    records = load_memory(MEMORY_FILE)
-    for idx, rec in enumerate(records, start=1):
-        with st.expander(f"{idx}. [{rec.get('subject')}] {rec.get('topic')} — {rec.get('question')}"):
-            for s_i, s in enumerate(rec.get("approach_steps", []), start=1):
-                st.markdown(f"- **Step {s_i}:** {s}")
-            st.markdown("**Formulas:**")
-            for fm in rec.get("formulas", []):
-                cleaned = strip_dollar_wrappers(fm)
-                try:
-                    st.latex(cleaned)
-                except Exception:
-                    st.code(cleaned, language="text")
-            st.write("**Calculator Tip:**", rec.get("calculator_tip", ""))
-            st.write("**Trap Watch:**", rec.get("trap_watch", ""))
-            st.markdown("**Answer:**")
-            st.markdown(rec.get("answer_summary", ""))
+                    
